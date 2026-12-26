@@ -13,6 +13,7 @@ A free widget that shows how much your Solana wallet is up or down, coin by coin
 - Total gain or loss, in money and percent: since purchase or over the last 24 hours.
 - Total wallet value.
 - Each coin with its amount, price, value and gain or loss.
+- The full coin list: tap **+N more** in the medium or large widget, or run the script and choose **Coin list**. Tap a coin to see its chart on DexScreener.
 - Small, medium and large sizes, extra large on iPad, and the Lock Screen.
 - Light and dark mode.
 
@@ -31,7 +32,7 @@ For the Lock Screen, add the Scriptable widget while customizing it and choose t
 
 ## Settings
 
-Running the script inside Scriptable opens a menu where you can change the wallet, period and currency, and preview each size.
+Running the script inside Scriptable opens a menu where you can see the full coin list, change the wallet, period and currency, and preview each size.
 
 To have several different widgets, use **Edit Widget → Parameter** to write what changes in each one, separated by commas and in any order:
 
@@ -57,7 +58,7 @@ If there is no exchange rate for a currency, amounts are shown in US dollars.
 
 - **It is not real time.** The widget asks for new data every 15 minutes, but iOS decides when it actually refreshes. The time shown is the time of the data.
 - **Purchase prices may stop working.** They come from an undocumented Jupiter service. If it fails, the widget shows the last 24 hours instead.
-- **Very cheap coins are shown**, even if one unit costs $0.00000001 or everything you hold of it is worth less than a cent. They are sorted by value, so the smallest ones may be grouped in the "+N more" line.
+- **Very cheap coins are shown**, even if one unit costs $0.00000001 or everything you hold of it is worth less than a cent. They are sorted by value, so the smallest ones may be grouped in the "+N more" line: tap it to see them all.
 - Coins with no reliable market price, usually because nobody trades them anymore, appear as "no price" if you bought them, and do not count in the totals. If you only received them, they are hidden, because most are spam.
 - NFTs and staked or DeFi funds are not shown. In wallets with more than 200 different coins, only 200 are checked, starting with SOL and the ones you bought.
 - Prices are requested for 200 different coins at most.

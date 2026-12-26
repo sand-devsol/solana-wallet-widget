@@ -29,6 +29,7 @@ const T = {
   buy: "Since purchase", day: "Last 24 h", total: "Total", more: n => "+" + n + " more", of: (a, b) => a + " of " + b + " coins", at: "at",
   noCost: "no purchase", noDay: "no data", noPrice: "no price", add: "Add your wallet", addHelp: "Open the script in Scriptable", bad: "Invalid address", badHelp: "Use the public address only",
   empty: "No coins with a price", failed: "No connection", failedHelp: "It will retry by itself",
+  list: "Coin list", loading: "Loading…", updating: "Updating…",
   menu: "Solana wallet", noWallet: "No wallet set", wallet: "Change wallet", period: "Period", currency: "Currency", small: "Preview small", medium: "Preview medium", large: "Preview large", close: "Close",
   askWallet: "Public address", askWalletHelp: "Paste the public address of your wallet.\n\nNever paste your seed phrase or private key: they are not needed, and anyone who has them can empty the wallet.",
   askCurrency: "Currency", askCurrencyHelp: "3-letter code: USD, EUR, MXN, GBP, BRL…", save: "Save", cancel: "Cancel", ok: "OK",
@@ -166,10 +167,18 @@ async function getData({ wallet, currency }) {
   }
 }
 
+// Link that opens the coin list with the same wallet, period and currency as the widget.
+function listLink({ wallet, period, currency }) {
+  const url = URLScheme.forRunningScript();
+  return url + (url.includes("?") ? "&" : "?") + "coins=" + [wallet, period, currency].join(",");
+}
+const pageOf = c => "https://dexscreener.com/solana/" + c.mint;
+
 // ---------- Maths ----------
 const sum = (list, f) => list.reduce((total, item) => total + f(item), 0);
 
-function summarize(data, { period, currency }) {
+function summarize(data, options) {
+  const { period, currency } = options;
   const buy = period === "buy" && data.coins.some(c => c.cost != null), rate = data.rates[currency];
   const coins = data.coins.map(c => {
     const value = c.amount * (c.price ?? 0), now = buy ? c.bought * c.price : value;
@@ -177,7 +186,7 @@ function summarize(data, { period, currency }) {
     return { ...c, value, before, gain: before == null ? null : now - before, percent: before > 0 ? (now / before - 1) * 100 : null };
   });
   const known = coins.filter(c => c.gain != null), before = sum(known, c => c.before), gain = sum(known, c => c.gain);
-  return { buy, coins, known: known.length, gain, percent: before > 0 ? gain / before * 100 : 0, total: sum(coins, c => c.value), at: data.at, stale: !!data.stale, rate: rate ?? 1, currency: rate ? currency : "USD" };
+  return { buy, coins, known: known.length, gain, percent: before > 0 ? gain / before * 100 : 0, total: sum(coins, c => c.value), at: data.at, stale: !!data.stale, rate: rate ?? 1, currency: rate ? currency : "USD", link: listLink(options) };
 }
 
 const number = (v, options) => new Intl.NumberFormat(LOCALE, options).format(v);
@@ -191,6 +200,9 @@ const price = (usd, s) => { const v = usd * s.rate; return withSign(v >= 0.995 ?
 const gainText = (usd, s) => { const v = usd * s.rate, a = Math.abs(v); return signOf(v, 0.005) + withSign(compact(a) ?? fixed(a, a >= 100 ? 0 : 2), s.currency); };
 const percentText = p => { const a = Math.abs(p); return signOf(p, 0.005) + (compact(a) ?? fixed(a, a >= 100 ? 0 : a >= 10 ? 1 : 2)) + "%"; };
 const amountText = n => compact(n) ?? number(n, n >= 1 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 3 });
+const holdingText = (c, s) => amountText(c.amount) + (c.price == null ? "" : " " + T.at + " " + price(c.price, s));
+const valueText = (c, s) => (c.price == null ? "–" : money(c.value, s));
+const missingText = (c, s) => (c.price == null ? T.noPrice : s.buy ? T.noCost : T.noDay);
 const toneOf = (v, zero = 0.005) => (v == null || Math.abs(v) < zero ? COLORS.gray : v < 0 ? COLORS.down : COLORS.up);
 const timeText = at => new Date(at).toLocaleString(LOCALE, Date.now() - at > 864e5 ? { day: "numeric", month: "short" } : { hour: HOUR_CYCLE === "h12" ? "numeric" : "2-digit", minute: "2-digit", hourCycle: HOUR_CYCLE });
 
@@ -251,7 +263,7 @@ function drawMedium(w, s) {
   s.coins.slice(0, rows).forEach((c, i) => {
     if (i) right.addSpacer(7);
     const row = line(right);
-    row.url = "https://dexscreener.com/solana/" + c.mint;
+    row.url = pageOf(c);
     write(row, c.symbol, semibold(13), COLORS.ink);
     row.addSpacer();
     write(row, c.price == null ? T.noPrice : money(c.value, s), regular(13), COLORS.gray);
@@ -263,6 +275,7 @@ function drawMedium(w, s) {
 
 function drawRest(parent, s, shown, size) {
   const rest = s.coins.slice(shown), row = line(parent);
+  row.url = s.link;
   write(row, T.more(rest.length), regular(size), COLORS.gray);
   row.addSpacer();
   write(row, money(sum(rest, c => c.value), s), regular(size), COLORS.gray);
@@ -272,15 +285,15 @@ function drawRows(parent, s, coins, gap) {
   coins.forEach((c, i) => {
     if (i) parent.addSpacer(gap);
     const row = line(parent, 8);
-    row.url = "https://dexscreener.com/solana/" + c.mint;
+    row.url = pageOf(c);
     const left = column(row);
     write(left, c.symbol, semibold(15), COLORS.ink);
-    write(left, amountText(c.amount) + (c.price == null ? "" : " " + T.at + " " + price(c.price, s)), regular(12), COLORS.gray);
+    write(left, holdingText(c, s), regular(12), COLORS.gray);
     row.addSpacer();
     const right = column(row), top = line(right, 0), bottom = line(right, 6);
     top.addSpacer(); bottom.addSpacer();
-    write(top, c.price == null ? "–" : money(c.value, s), semibold(15), COLORS.ink);
-    if (c.percent == null) write(bottom, c.price == null ? T.noPrice : s.buy ? T.noCost : T.noDay, regular(12), COLORS.gray);
+    write(top, valueText(c, s), semibold(15), COLORS.ink);
+    if (c.percent == null) write(bottom, missingText(c, s), regular(12), COLORS.gray);
     else { write(bottom, gainText(c.gain, s), semibold(12), toneOf(c.gain)); write(bottom, percentText(c.percent), semibold(12), toneOf(c.percent)); }
   });
 }
@@ -351,6 +364,41 @@ async function createWidget(options, family) {
   return w;
 }
 
+// ---------- Coin list inside the app ----------
+function fillList(table, data, options, updating) {
+  const add = (left, right, tone, height, sizes) => {
+    const row = new UITableRow(), a = row.addText(...left);
+    row.height = height; row.dismissOnSelect = false;
+    a.widthWeight = 55; a.titleFont = semibold(sizes[0]); a.subtitleFont = regular(sizes[1]); a.titleColor = COLORS.ink; a.subtitleColor = COLORS.gray;
+    if (right) {
+      const b = row.addText(...right);
+      b.widthWeight = 45; b.titleFont = semibold(sizes[0]); b.subtitleFont = regular(sizes[1]); b.titleColor = COLORS.ink; b.subtitleColor = tone; b.rightAligned();
+    }
+    table.addRow(row);
+    return { row, title: a };
+  };
+  table.removeAllRows();
+  if (!data?.coins.length) { add(updating ? [T.loading] : data ? [T.empty, timeText(data.at)] : [T.failed, T.failedHelp], null, null, 64, [17, 12]); return; }
+  const s = summarize(data, options);
+  const head = add([gainText(s.gain, s) + "  " + percentText(s.percent), (s.buy ? T.buy : T.day) + " · " + T.of(s.known, s.coins.length)], [money(s.total, s), updating ? T.updating : T.total + " · " + updated(s)], COLORS.gray, 68, [19, 12]);
+  head.title.titleColor = toneOf(s.gain);
+  for (const c of s.coins) {
+    const missing = c.percent == null, change = missing ? missingText(c, s) : gainText(c.gain, s) + "  " + percentText(c.percent);
+    add([c.symbol, holdingText(c, s)], [valueText(c, s), change], missing ? COLORS.gray : toneOf(c.percent), 54, [16, 13]).row.onSelect = () => { Safari.openInApp(pageOf(c), false); };
+  }
+}
+
+// It opens at once with the last saved data and updates it while it is on screen.
+async function openList(options) {
+  const table = new UITable();
+  let open = true;
+  table.showSeparators = true;
+  fillList(table, readFile(CACHE_FILE, {})[options.wallet], options, true);
+  const closed = table.present(false).then(() => { open = false; });
+  getData(options).then(data => { if (open) { fillList(table, data, options, false); table.reload(); } }).catch(e => console.error(String(e.message ?? e)));
+  await closed;
+}
+
 // ---------- Menu inside the app ----------
 async function notify(title, message) {
   const a = new Alert(); a.title = title; a.message = message; a.addAction(T.ok); await a.present();
@@ -374,6 +422,7 @@ async function openMenu() {
     const preview = (title, family, show) => add(title, async () => { const w = await createWidget(o, family); await w[show](); });
     a.title = T.menu;
     a.message = o.wallet ? o.wallet.slice(0, 4) + "…" + o.wallet.slice(-4) : T.noWallet;
+    add(T.list, () => openList(o));
     preview(T.small, "small", "presentSmall");
     preview(T.medium, "medium", "presentMedium");
     preview(T.large, "large", "presentLarge");
@@ -392,6 +441,8 @@ async function openMenu() {
   }
 }
 
+const linked = args.queryParameters?.coins ? readOptions(args.queryParameters.coins) : null;   // opened from "+N more" in a widget
 if (config.runsInWidget) Script.setWidget(await createWidget(readOptions(args.widgetParameter), config.widgetFamily ?? "small"));
+else if (linked?.wallet && !linked.bad) await openList(linked);
 else await openMenu();
 Script.complete();
