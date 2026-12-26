@@ -6,8 +6,8 @@
 // It only reads the PUBLIC address. It signs nothing, moves no funds and needs no API key.
 // NEVER write your seed phrase or private key here.
 //
-// Widget parameter (optional): ADDRESS, 24h | buy, CURRENCY
-// Example: 7xKX...9fGh, 24h, EUR
+// Widget parameter (optional): ADDRESS (or several, to add them up), 24h | buy, CURRENCY, value | movers
+// Example: 7xKX...9fGh, 24h, EUR, movers
 
 const SOL = "So11111111111111111111111111111111111111112";
 const JUPITER = ["https://api.jup.ag", "https://lite-api.jup.ag"];
@@ -16,6 +16,8 @@ const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQd
 const SIGNS = { USD: "$", EUR: "€", GBP: "£", MXN: "MX$", BRL: "R$" };
 const REFRESH_MINUTES = 15;
 const MAX_MINTS = 200;   // how many different coins to ask prices for
+const MAX_WALLETS = 5;   // each one adds about 2 seconds, and iOS gives widgets little time
+const MIN_MOVER = 1;     // when sorting by movement, coins worth less than this (in USD) go after the rest
 
 const COLORS = {
   ground: Color.dynamic(new Color("#FFFFFF"), new Color("#0F1720")),
@@ -27,13 +29,13 @@ const COLORS = {
 
 const T = {
   buy: "Since purchase", day: "Last 24 h", total: "Total", more: n => "+" + n + " more", of: (a, b) => a + " of " + b + " coins", at: "at",
-  noCost: "no purchase", noDay: "no data", noPrice: "no price", add: "Add your wallet", addHelp: "Open the script in Scriptable", bad: "Invalid address", badHelp: "Use the public address only",
+  noCost: "no purchase", noDay: "no data", noPrice: "no price", add: "Add your wallet", addHelp: "Open the script in Scriptable", bad: "Invalid address", badHelp: "Public addresses only, up to " + MAX_WALLETS,
   empty: "No coins with a price", failed: "No connection", failedHelp: "It will retry by itself",
   list: "Coin list", loading: "Loading…", updating: "Updating…",
-  menu: "Solana wallet", noWallet: "No wallet set", wallet: "Change wallet", period: "Period", currency: "Currency", small: "Preview small", medium: "Preview medium", large: "Preview large", close: "Close",
+  menu: "Solana wallet", noWallet: "No wallet set", wallet: "Change wallet", addWallet: "Add another wallet", period: "Period", order: "Order", byValue: "By value", byMove: "Biggest movers", currency: "Currency", small: "Preview small", medium: "Preview medium", large: "Preview large", close: "Close",
   askWallet: "Public address", askWalletHelp: "Paste the public address of your wallet.\n\nNever paste your seed phrase or private key: they are not needed, and anyone who has them can empty the wallet.",
   askCurrency: "Currency", askCurrencyHelp: "3-letter code: USD, EUR, MXN, GBP, BRL…", save: "Save", cancel: "Cancel", ok: "OK",
-  secret: "Nothing was saved", secretHelp: "That does not look like a public Solana address. If it was your seed phrase or private key, clear it from the clipboard.", badCurrency: "The code must have 3 letters.",
+  tooMany: "You can add up to " + MAX_WALLETS + " wallets.", secret: "Nothing was saved", secretHelp: "That does not look like a public Solana address. If it was your seed phrase or private key, clear it from the clipboard.", badCurrency: "The code must have 3 letters.",
 };
 const LOCALE = "en-US";
 // 12 or 24 hour clock, as in the device's region.
@@ -49,17 +51,22 @@ const readFile = (path, fallback) => { try { return files.fileExists(path) ? JSO
 const writeFile = (path, data) => files.writeString(path, JSON.stringify(data));
 
 const isAddress = s => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
-const PERIODS = { "24h": "day", day: "day", buy: "buy" };
+const PERIODS = { "24h": "day", day: "day", buy: "buy" }, ORDERS = ["value", "movers"];
+const wordsOf = text => String(text ?? "").split(/[\s,;|]+/).filter(Boolean);
 
-// The widget parameter wins over the saved settings, so each widget can have its own wallet.
+// The widget parameter wins over the saved settings, so each widget can have its own wallets.
+// "wallet" holds one address, or several separated by commas.
 function readOptions(parameter) {
-  const saved = readFile(SETTINGS_FILE, {}), options = { wallet: saved.wallet ?? "", period: saved.period ?? "buy", currency: saved.currency ?? "USD", bad: false };
-  for (const word of String(parameter ?? "").split(/[\s,;|]+/).filter(Boolean)) {
-    if (isAddress(word)) options.wallet = word;
+  const saved = readFile(SETTINGS_FILE, {}), options = { wallet: saved.wallet ?? "", period: saved.period ?? "buy", currency: saved.currency ?? "USD", order: saved.order ?? "value", bad: false }, wallets = new Set();
+  for (const word of wordsOf(parameter)) {
+    if (isAddress(word)) wallets.add(word);
+    else if (ORDERS.includes(word.toLowerCase())) options.order = word.toLowerCase();
     else if (PERIODS[word.toLowerCase()]) options.period = PERIODS[word.toLowerCase()];
     else if (/^[a-z]{3}$/i.test(word)) options.currency = word.toUpperCase();
     else options.bad = true;
   }
+  if (wallets.size) options.wallet = [...wallets].join(",");
+  if (wallets.size > MAX_WALLETS) options.bad = true;
   return options;
 }
 
@@ -104,6 +111,15 @@ async function getBalances(wallet) {
   return amounts;
 }
 
+async function getAllBalances(wallets) {
+  const total = {};
+  for (let i = 0; i < wallets.length; i++) {
+    if (i) await wait(2000);
+    for (const [mint, amount] of Object.entries(await getBalances(wallets[i]))) total[mint] = (total[mint] ?? 0) + amount;
+  }
+  return total;
+}
+
 async function getPrices(mints) {
   const prices = {};
   for (let i = 0; i < mints.length; i += 50) {
@@ -120,6 +136,12 @@ async function getSymbols(mints) {
     const pairs = await optional(getJSON("symbols", ["https://api.dexscreener.com/tokens/v1/solana/" + mints.slice(i, i + 30).join(",")]));
     for (const pair of Array.isArray(pairs) ? pairs : []) for (const token of [pair.baseToken, pair.quoteToken]) if (token?.symbol && mints.includes(token.address)) symbols[token.address] = token.symbol.slice(0, 12);
   }
+  const unnamed = mints.filter(mint => !symbols[mint]);   // Jupiter knows the coins that DexScreener does not
+  for (let i = 0; i < unnamed.length; i += 100) {
+    await wait(2000);
+    const tokens = await optional(getJSON("names", JUPITER.map(host => host + "/tokens/v2/search?query=" + unnamed.slice(i, i + 100).join(","))));
+    for (const token of Array.isArray(tokens) ? tokens : []) if (token?.symbol && unnamed.includes(token.id)) symbols[token.id] = token.symbol.slice(0, 12);
+  }
   return symbols;
 }
 
@@ -130,23 +152,34 @@ async function getRate(currency) {
   return reply.rates[currency];
 }
 
-// Average purchase cost. This Jupiter service is undocumented: if it fails, the widget shows the last 24 hours.
-const getCosts = async wallet => (await getJSON("costs", ["https://datapi.jup.ag/v1/pnl?addresses=" + wallet]))?.[wallet] ?? {};
+// How much of each coin was purchased and its average cost, adding up all the wallets: { mint: { size, averageCost } }.
+// This Jupiter service is undocumented: if it fails for any wallet, the widget shows the last 24 hours.
+async function getCosts(wallets) {
+  const costs = {}, replies = await Promise.all(wallets.map(wallet => getJSON("costs", ["https://datapi.jup.ag/v1/pnl?addresses=" + wallet])));
+  replies.forEach((reply, i) => {
+    for (const [mint, { pnl }] of Object.entries(reply?.[wallets[i]] ?? {})) {
+      if (!(pnl?.averageCost > 0 && pnl.size > 0)) continue;
+      const { size, averageCost } = costs[mint] ?? { size: 0, averageCost: 0 }, all = size + pnl.size;
+      costs[mint] = { size: all, averageCost: (size * averageCost + pnl.size * pnl.averageCost) / all };
+    }
+  });
+  return costs;
+}
 
 async function download(wallet, currency, old) {
-  const [amounts, costs, rate] = await Promise.all([getBalances(wallet), optional(getCosts(wallet)), optional(getRate(currency))]);
-  const known = mint => (mint === SOL ? 2 : costs?.[mint]?.pnl ? 1 : 0);
+  const wallets = wallet.split(",");
+  const [amounts, costs, rate] = await Promise.all([getAllBalances(wallets), optional(getCosts(wallets)), optional(getRate(currency))]);
+  const known = mint => (mint === SOL ? 2 : costs?.[mint] ? 1 : 0);
   const mints = Object.keys(amounts).sort((a, b) => known(b) - known(a)).slice(0, MAX_MINTS);
   const prices = mints.length ? await getPrices(mints) : {}, value = mint => amounts[mint] * (prices[mint]?.usdPrice ?? 0);
-  const purchased = mint => costs?.[mint]?.pnl?.averageCost > 0 && costs[mint].pnl.size > 0;
   // Every coin with a price is listed, however small. Without a price, only the ones that were purchased: the rest is mostly spam.
-  const listed = mints.filter(mint => value(mint) > 0 || purchased(mint)).sort((a, b) => value(b) - value(a));
+  const listed = mints.filter(mint => value(mint) > 0 || costs?.[mint]).sort((a, b) => value(b) - value(a));
   const symbols = { ...old?.symbols, [SOL]: "SOL" };
   Object.assign(symbols, await getSymbols(listed.filter(mint => !symbols[mint])));
   const coins = listed.map(mint => {
     if (!(value(mint) > 0)) return { mint, symbol: symbols[mint] ?? mint.slice(0, 4) + "…", amount: amounts[mint], price: null, change: null, cost: null, bought: 0 };
-    const change = prices[mint].priceChange24h, { averageCost: cost, size } = costs?.[mint]?.pnl ?? {};
-    const bought = cost > 0 && size > 0 ? Math.min(size, amounts[mint]) : 0;   // coins received by transfer have no purchase price
+    const change = prices[mint].priceChange24h, { averageCost: cost, size } = costs?.[mint] ?? {};
+    const bought = size ? Math.min(size, amounts[mint]) : 0;   // coins received by transfer have no purchase price
     return { mint, symbol: symbols[mint] ?? mint.slice(0, 4) + "…", amount: amounts[mint], price: prices[mint].usdPrice, change: change > -100 ? change : null, cost: bought ? cost : null, bought };
   });
   const rates = { ...old?.rates, USD: 1, ...(rate ? { [currency]: rate } : {}) };
@@ -167,10 +200,10 @@ async function getData({ wallet, currency }) {
   }
 }
 
-// Link that opens the coin list with the same wallet, period and currency as the widget.
-function listLink({ wallet, period, currency }) {
+// Link that opens the coin list with the same options as the widget.
+function listLink({ wallet, period, currency, order }) {
   const url = URLScheme.forRunningScript();
-  return url + (url.includes("?") ? "&" : "?") + "coins=" + [wallet, period, currency].join(",");
+  return url + (url.includes("?") ? "&" : "?") + "coins=" + [wallet, period, currency, order].join(",");
 }
 const pageOf = c => "https://dexscreener.com/solana/" + c.mint;
 
@@ -178,15 +211,19 @@ const pageOf = c => "https://dexscreener.com/solana/" + c.mint;
 const sum = (list, f) => list.reduce((total, item) => total + f(item), 0);
 
 function summarize(data, options) {
-  const { period, currency } = options;
+  const { period, currency } = options, movers = options.order === "movers";
   const buy = period === "buy" && data.coins.some(c => c.cost != null), rate = data.rates[currency];
   const coins = data.coins.map(c => {
     const value = c.amount * (c.price ?? 0), now = buy ? c.bought * c.price : value;
     const before = buy ? (c.cost == null ? null : c.bought * c.cost) : c.change == null ? null : value / (1 + c.change / 100);
     return { ...c, value, before, gain: before == null ? null : now - before, percent: before > 0 ? (now / before - 1) * 100 : null };
   });
+  if (movers) {   // biggest rises and falls first, then the coins worth very little both now and a day ago, then the ones with no percent
+    const group = c => (c.percent == null ? 2 : Math.max(c.value, c.change == null ? 0 : c.value / (1 + c.change / 100)) < MIN_MOVER ? 1 : 0);
+    coins.sort((a, b) => group(a) - group(b) || Math.abs(b.percent ?? 0) - Math.abs(a.percent ?? 0));
+  }
   const known = coins.filter(c => c.gain != null), before = sum(known, c => c.before), gain = sum(known, c => c.gain);
-  return { buy, coins, known: known.length, gain, percent: before > 0 ? gain / before * 100 : 0, total: sum(coins, c => c.value), at: data.at, stale: !!data.stale, rate: rate ?? 1, currency: rate ? currency : "USD", link: listLink(options) };
+  return { buy, movers, coins, known: known.length, gain, percent: before > 0 ? gain / before * 100 : 0, total: sum(coins, c => c.value), at: data.at, stale: !!data.stale, rate: rate ?? 1, currency: rate ? currency : "USD", link: listLink(options) };
 }
 
 const number = (v, options) => new Intl.NumberFormat(LOCALE, options).format(v);
@@ -235,7 +272,7 @@ const updated = s => (s.stale ? "⚠︎ " : "") + timeText(s.at);
 function drawSmall(w, s) {
   hero(w, s, 26);
   w.addSpacer();
-  const top = s.coins.filter(c => c.percent != null).sort((a, b) => Math.abs(b.gain) - Math.abs(a.gain)).slice(0, 2);
+  const rated = s.coins.filter(c => c.percent != null), top = (s.movers ? rated : rated.sort((a, b) => Math.abs(b.gain) - Math.abs(a.gain))).slice(0, 2);
   for (const c of top) {
     const row = line(w);
     write(row, c.symbol, semibold(12), COLORS.ink);
@@ -407,11 +444,14 @@ async function ask(title, message, placeholder, text) {
   const a = new Alert(); a.title = title; a.message = message; a.addTextField(placeholder, text); a.addAction(T.save); a.addCancelAction(T.cancel);
   return (await a.present()) === 0 ? a.textFieldValue(0).trim() : null;
 }
-async function askWallet() {
-  const wallet = await ask(T.askWallet, T.askWalletHelp, "7xKX…9fGh", "");
-  if (wallet === null) return false;
-  if (!isAddress(wallet)) { await notify(T.secret, T.secretHelp); return false; }
-  writeFile(SETTINGS_FILE, { ...readFile(SETTINGS_FILE, {}), wallet });
+// Replaces the saved wallets, or adds to the ones it receives.
+async function askWallet(current = "") {
+  const text = await ask(current ? T.addWallet : T.askWallet, T.askWalletHelp, "7xKX…9fGh", "");
+  if (text === null) return false;
+  const added = wordsOf(text), wallets = [...new Set([...wordsOf(current), ...added])];
+  if (!added.length || !added.every(isAddress)) { await notify(T.secret, T.secretHelp); return false; }
+  if (wallets.length > MAX_WALLETS) { await notify(T.secret, T.tooMany); return false; }
+  writeFile(SETTINGS_FILE, { ...readFile(SETTINGS_FILE, {}), wallet: wallets.join(",") });
   return true;
 }
 async function openMenu() {
@@ -421,19 +461,21 @@ async function openMenu() {
     const add = (title, run) => { a.addAction(title); actions.push(run); };
     const preview = (title, family, show) => add(title, async () => { const w = await createWidget(o, family); await w[show](); });
     a.title = T.menu;
-    a.message = o.wallet ? o.wallet.slice(0, 4) + "…" + o.wallet.slice(-4) : T.noWallet;
+    a.message = wordsOf(o.wallet).map(w => w.slice(0, 4) + "…" + w.slice(-4)).join(" + ") || T.noWallet;
     add(T.list, () => openList(o));
     preview(T.small, "small", "presentSmall");
     preview(T.medium, "medium", "presentMedium");
     preview(T.large, "large", "presentLarge");
     add(T.period + ": " + (o.period === "buy" ? T.buy : T.day), async () => writeFile(SETTINGS_FILE, { ...readFile(SETTINGS_FILE, {}), period: o.period === "buy" ? "day" : "buy" }));
+    add(T.order + ": " + (o.order === "movers" ? T.byMove : T.byValue), async () => writeFile(SETTINGS_FILE, { ...readFile(SETTINGS_FILE, {}), order: o.order === "movers" ? "value" : "movers" }));
     add(T.currency + ": " + o.currency, async () => {
       const code = (await ask(T.askCurrency, T.askCurrencyHelp, "USD", o.currency))?.toUpperCase();
       if (code == null) return;
       if (!/^[A-Z]{3}$/.test(code)) return notify(T.currency, T.badCurrency);
       writeFile(SETTINGS_FILE, { ...readFile(SETTINGS_FILE, {}), currency: code });
     });
-    add(T.wallet, askWallet);
+    if (o.wallet && wordsOf(o.wallet).length < MAX_WALLETS) add(T.addWallet, () => askWallet(o.wallet));
+    add(T.wallet, () => askWallet());
     a.addCancelAction(T.close);
     const choice = await a.presentSheet();
     if (choice < 0) return;

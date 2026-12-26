@@ -11,7 +11,7 @@ A free widget that shows how much your Solana wallet is up or down, coin by coin
 ## What it shows
 
 - Total gain or loss, in money and percent: since purchase or over the last 24 hours.
-- Total wallet value.
+- Total wallet value. You can add up to 5 wallets together in one widget.
 - Each coin with its amount, price, value and gain or loss.
 - The full coin list: tap **+N more** in the medium or large widget, or run the script and choose **Coin list**. Tap a coin to see its chart on DexScreener.
 - Small, medium and large sizes, extra large on iPad, and the Lock Screen.
@@ -32,17 +32,20 @@ For the Lock Screen, add the Scriptable widget while customizing it and choose t
 
 ## Settings
 
-Running the script inside Scriptable opens a menu where you can see the full coin list, change the wallet, period and currency, and preview each size.
+Running the script inside Scriptable opens a menu where you can see the full coin list, add or change wallets, choose the period, order and currency, and preview each size.
 
 To have several different widgets, use **Edit Widget → Parameter** to write what changes in each one, separated by commas and in any order:
 
 | Option | Values | Example |
 | --- | --- | --- |
-| Wallet | public address | `YOUR_ADDRESS` |
+| Wallet | public address, or up to 5 to add them together | `ADDRESS_1, ADDRESS_2` |
 | Period | `buy` or `24h` | `24h` |
 | Currency | 3-letter code | `EUR` |
+| Order | `value` (largest first) or `movers` (biggest rises and falls first) | `movers` |
 
-Full example: `YOUR_ADDRESS, 24h, EUR`
+Full example: `YOUR_ADDRESS, 24h, EUR, movers`
+
+With `movers`, coins worth less than $1 go after the rest, so that leftovers do not fill the widget.
 
 If there is no exchange rate for a currency, amounts are shown in US dollars.
 
@@ -50,6 +53,7 @@ If there is no exchange rate for a currency, amounts are shown in US dollars.
 
 - **Last 24 h:** compares the current value of what you hold with what that same amount was worth 24 hours ago.
 - **Since purchase:** compares the current price with your average purchase price. It only counts what you bought through swaps on Solana.
+- **Several wallets:** amounts are added together, and the average purchase price takes into account how much you bought in each one.
 - Coins you received by transfer, for example from an exchange, have no known purchase price and are left out of the gain. If a coin has no purchases at all, you will see "no purchase".
 - The gain covers coins you still hold. It does not include sales you already closed.
 - For other currencies, today's exchange rate is applied to the US dollar amounts.
