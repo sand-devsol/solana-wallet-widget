@@ -16,7 +16,6 @@ const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQd
 const SIGNS = { USD: "$", EUR: "€", GBP: "£", MXN: "MX$", BRL: "R$" };
 const REFRESH_MINUTES = 15;
 const MAX_MINTS = 200;   // how many different coins to ask prices for
-const MIN_VALUE = 0.01;  // coins worth less than this (in USD) are hidden
 
 const COLORS = {
   ground: Color.dynamic(new Color("#FFFFFF"), new Color("#0F1720")),
@@ -28,7 +27,7 @@ const COLORS = {
 
 const T = {
   buy: "Since purchase", day: "Last 24 h", total: "Total", more: n => "+" + n + " more", of: (a, b) => a + " of " + b + " coins", at: "at",
-  noCost: "no purchase", noDay: "no data", add: "Add your wallet", addHelp: "Open the script in Scriptable", bad: "Invalid address", badHelp: "Use the public address only",
+  noCost: "no purchase", noDay: "no data", noPrice: "no price", add: "Add your wallet", addHelp: "Open the script in Scriptable", bad: "Invalid address", badHelp: "Use the public address only",
   empty: "No coins with a price", failed: "No connection", failedHelp: "It will retry by itself",
   menu: "Solana wallet", noWallet: "No wallet set", wallet: "Change wallet", period: "Period", currency: "Currency", small: "Preview small", medium: "Preview medium", large: "Preview large", close: "Close",
   askWallet: "Public address", askWalletHelp: "Paste the public address of your wallet.\n\nNever paste your seed phrase or private key: they are not needed, and anyone who has them can empty the wallet.",
@@ -138,10 +137,13 @@ async function download(wallet, currency, old) {
   const known = mint => (mint === SOL ? 2 : costs?.[mint]?.pnl ? 1 : 0);
   const mints = Object.keys(amounts).sort((a, b) => known(b) - known(a)).slice(0, MAX_MINTS);
   const prices = mints.length ? await getPrices(mints) : {}, value = mint => amounts[mint] * (prices[mint]?.usdPrice ?? 0);
-  const listed = mints.filter(mint => value(mint) >= MIN_VALUE).sort((a, b) => value(b) - value(a));
+  const purchased = mint => costs?.[mint]?.pnl?.averageCost > 0 && costs[mint].pnl.size > 0;
+  // Every coin with a price is listed, however small. Without a price, only the ones that were purchased: the rest is mostly spam.
+  const listed = mints.filter(mint => value(mint) > 0 || purchased(mint)).sort((a, b) => value(b) - value(a));
   const symbols = { ...old?.symbols, [SOL]: "SOL" };
   Object.assign(symbols, await getSymbols(listed.filter(mint => !symbols[mint])));
   const coins = listed.map(mint => {
+    if (!(value(mint) > 0)) return { mint, symbol: symbols[mint] ?? mint.slice(0, 4) + "…", amount: amounts[mint], price: null, change: null, cost: null, bought: 0 };
     const change = prices[mint].priceChange24h, { averageCost: cost, size } = costs?.[mint]?.pnl ?? {};
     const bought = cost > 0 && size > 0 ? Math.min(size, amounts[mint]) : 0;   // coins received by transfer have no purchase price
     return { mint, symbol: symbols[mint] ?? mint.slice(0, 4) + "…", amount: amounts[mint], price: prices[mint].usdPrice, change: change > -100 ? change : null, cost: bought ? cost : null, bought };
@@ -170,7 +172,7 @@ const sum = (list, f) => list.reduce((total, item) => total + f(item), 0);
 function summarize(data, { period, currency }) {
   const buy = period === "buy" && data.coins.some(c => c.cost != null), rate = data.rates[currency];
   const coins = data.coins.map(c => {
-    const value = c.amount * c.price, now = buy ? c.bought * c.price : value;
+    const value = c.amount * (c.price ?? 0), now = buy ? c.bought * c.price : value;
     const before = buy ? (c.cost == null ? null : c.bought * c.cost) : c.change == null ? null : value / (1 + c.change / 100);
     return { ...c, value, before, gain: before == null ? null : now - before, percent: before > 0 ? (now / before - 1) * 100 : null };
   });
@@ -184,7 +186,7 @@ const compact = v => (v >= 1e9 ? fixed(v / 1e9, 1) + "B" : v >= 1e6 ? fixed(v / 
 const withSign = (text, currency) => (currency === "EUR" ? text + " €" : (SIGNS[currency] ?? currency + " ") + text);
 const signOf = (v, zero) => (Math.abs(v) < zero ? "" : v < 0 ? "−" : "+");
 
-const money = (usd, s) => { const v = usd * s.rate; return withSign(compact(v) ?? fixed(v, v >= 1000 ? 0 : 2), s.currency); };
+const money = (usd, s) => { const v = usd * s.rate; return v > 0 && v < 0.01 ? "<" + withSign("0.01", s.currency) : withSign(compact(v) ?? fixed(v, v >= 1000 ? 0 : 2), s.currency); };
 const price = (usd, s) => { const v = usd * s.rate; return withSign(v >= 0.995 ? compact(v) ?? fixed(v, 2) : number(v, { maximumSignificantDigits: 3, maximumFractionDigits: 12 }), s.currency); };
 const gainText = (usd, s) => { const v = usd * s.rate, a = Math.abs(v); return signOf(v, 0.005) + withSign(compact(a) ?? fixed(a, a >= 100 ? 0 : 2), s.currency); };
 const percentText = p => { const a = Math.abs(p); return signOf(p, 0.005) + (compact(a) ?? fixed(a, a >= 100 ? 0 : a >= 10 ? 1 : 2)) + "%"; };
@@ -252,7 +254,7 @@ function drawMedium(w, s) {
     row.url = "https://dexscreener.com/solana/" + c.mint;
     write(row, c.symbol, semibold(13), COLORS.ink);
     row.addSpacer();
-    write(row, money(c.value, s), regular(13), COLORS.gray);
+    write(row, c.price == null ? T.noPrice : money(c.value, s), regular(13), COLORS.gray);
     cell(row, 62, c.percent == null ? "–" : percentText(c.percent), semibold(13), toneOf(c.percent));
   });
   if (s.coins.length > rows) { right.addSpacer(7); drawRest(right, s, rows, 13); }
@@ -273,12 +275,12 @@ function drawRows(parent, s, coins, gap) {
     row.url = "https://dexscreener.com/solana/" + c.mint;
     const left = column(row);
     write(left, c.symbol, semibold(15), COLORS.ink);
-    write(left, amountText(c.amount) + " " + T.at + " " + price(c.price, s), regular(12), COLORS.gray);
+    write(left, amountText(c.amount) + (c.price == null ? "" : " " + T.at + " " + price(c.price, s)), regular(12), COLORS.gray);
     row.addSpacer();
     const right = column(row), top = line(right, 0), bottom = line(right, 6);
     top.addSpacer(); bottom.addSpacer();
-    write(top, money(c.value, s), semibold(15), COLORS.ink);
-    if (c.percent == null) write(bottom, s.buy ? T.noCost : T.noDay, regular(12), COLORS.gray);
+    write(top, c.price == null ? "–" : money(c.value, s), semibold(15), COLORS.ink);
+    if (c.percent == null) write(bottom, c.price == null ? T.noPrice : s.buy ? T.noCost : T.noDay, regular(12), COLORS.gray);
     else { write(bottom, gainText(c.gain, s), semibold(12), toneOf(c.gain)); write(bottom, percentText(c.percent), semibold(12), toneOf(c.percent)); }
   });
 }

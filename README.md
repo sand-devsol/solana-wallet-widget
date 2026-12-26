@@ -57,7 +57,9 @@ If there is no exchange rate for a currency, amounts are shown in US dollars.
 
 - **It is not real time.** The widget asks for new data every 15 minutes, but iOS decides when it actually refreshes. The time shown is the time of the data.
 - **Purchase prices may stop working.** They come from an undocumented Jupiter service. If it fails, the widget shows the last 24 hours instead.
-- NFTs, coins without a reliable price, coins worth less than $0.01, and staked or DeFi funds are not shown.
+- **Very cheap coins are shown**, even if one unit costs $0.00000001 or everything you hold of it is worth less than a cent. They are sorted by value, so the smallest ones may be grouped in the "+N more" line.
+- Coins with no reliable market price, usually because nobody trades them anymore, appear as "no price" if you bought them, and do not count in the totals. If you only received them, they are hidden, because most are spam.
+- NFTs and staked or DeFi funds are not shown. In wallets with more than 200 different coins, only 200 are checked, starting with SOL and the ones you bought.
 - Prices are requested for 200 different coins at most.
 - It only works on iPhone and iPad. Scriptable is not available for Android.
 
